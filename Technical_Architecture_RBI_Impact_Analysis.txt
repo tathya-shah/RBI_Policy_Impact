@@ -1,0 +1,923 @@
+================================================================================
+TECHNICAL ARCHITECTURE: RBI MONETARY POLICY IMPACT ANALYSIS
+================================================================================
+Goal: Understand HOW and WHY RBI policy affects Indian stock indices
+================================================================================
+
+PROJECT OVERVIEW
+----------------
+Research Question: "What is the relationship between RBI monetary policy 
+                   decisions and Indian stock market indices?"
+
+Sub-Questions:
+1. Which policy variables have the strongest impact?
+2. How do rate cuts vs rate hikes affect markets differently?
+3. Which sectors are most sensitive to policy changes?
+4. Do surprise announcements have different effects than expected ones?
+5. What is the magnitude and direction of policy impact?
+
+================================================================================
+PHASE 1: EXPLORATORY DATA ANALYSIS (EDA)
+================================================================================
+
+OBJECTIVE: Understand the data and discover initial patterns
+
+STEP 1.1: UNIVARIATE ANALYSIS
+------------------------------
+Analyze each variable independently
+
+Tasks:
+□ Distribution of policy variables (Repo Rate, Inflation, GDP)
+□ Distribution of market returns (by index)
+□ Time series plots of key variables
+□ Descriptive statistics
+
+Code Framework:
+```python
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Load data
+df = pd.read_csv('RBI_Policy_vs_Indices_ML_Ready_CORRECTED.csv')
+
+# 1. Policy Variables Distribution
+fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+vars_to_plot = ['Repo_Rate', 'Inflation', 'GDP_Growth', 
+                'Repo_Change_bps', 'CRR_Change_bps']
+
+for i, var in enumerate(vars_to_plot):
+    ax = axes[i//3, i%3]
+    df[var].hist(bins=20, ax=ax)
+    ax.set_title(f'{var} Distribution')
+    ax.set_xlabel(var)
+
+# 2. Market Returns Distribution
+for index in ['NIFTY50', 'NIFTY_BANK', 'SENSEX']:
+    ret_col = f'{index}_Daily_Return'
+    print(f"\n{index} Returns:")
+    print(df[ret_col].describe())
+```
+
+STEP 1.2: CORRELATION ANALYSIS
+-------------------------------
+Identify relationships between variables
+
+Tasks:
+□ Correlation matrix: Policy variables vs Market returns
+□ Correlation heatmap visualization
+□ Identify strongest correlations
+
+Code Framework:
+```python
+# Select key variables
+policy_vars = ['Repo_Rate', 'Repo_Change_bps', 'Inflation', 'GDP_Growth']
+market_vars = ['NIFTY50_Daily_Return', 'NIFTY_BANK_Daily_Return', 
+               'SENSEX_Daily_Return']
+
+# Correlation matrix
+corr_data = df[policy_vars + market_vars]
+correlation_matrix = corr_data.corr()
+
+# Visualize
+plt.figure(figsize=(12, 8))
+sns.heatmap(correlation_matrix, annot=True, cmap='coolwarm', center=0)
+plt.title('Correlation: Policy Variables vs Market Returns')
+plt.tight_layout()
+plt.savefig('correlation_heatmap.png')
+```
+
+Output Interpretation:
+- Positive correlation: Rate cut → Market up
+- Negative correlation: Rate hike → Market down
+- Strong correlation (>0.5): Important relationship
+- Weak correlation (<0.2): Limited direct relationship
+
+STEP 1.3: TIME SERIES ANALYSIS
+-------------------------------
+Understand temporal patterns
+
+Tasks:
+□ Plot Repo Rate over time
+□ Plot index returns over time
+□ Identify policy regimes (accommodative, neutral, tightening)
+□ Visual inspection of co-movement
+
+Code Framework:
+```python
+# Dual-axis plot: Repo Rate and Market Returns
+fig, ax1 = plt.subplots(figsize=(15, 6))
+
+ax1.plot(df['Policy_Date'], df['Repo_Rate'], 'b-', label='Repo Rate')
+ax1.set_xlabel('Date')
+ax1.set_ylabel('Repo Rate (%)', color='b')
+ax1.tick_params(axis='y', labelcolor='b')
+
+ax2 = ax1.twinx()
+ax2.plot(df['Policy_Date'], df['NIFTY50_Daily_Return'], 'r-', 
+         label='NIFTY50 Return', alpha=0.7)
+ax2.set_ylabel('NIFTY50 Return (%)', color='r')
+ax2.tick_params(axis='y', labelcolor='r')
+
+plt.title('RBI Repo Rate vs NIFTY50 Returns Over Time')
+fig.tight_layout()
+plt.savefig('time_series_comparison.png')
+```
+
+================================================================================
+PHASE 2: EVENT STUDY METHODOLOGY
+================================================================================
+
+OBJECTIVE: Measure abnormal returns around policy announcements
+
+CONCEPT: 
+- Compare actual returns on policy dates vs "normal" returns
+- Isolate policy impact from market-wide movements
+- Industry-standard method for event impact analysis
+
+STEP 2.1: CALCULATE ABNORMAL RETURNS
+-------------------------------------
+
+Abnormal Return = Actual Return - Expected Return
+
+Expected Return methods:
+1. Mean-adjusted: Use historical average
+2. Market-adjusted: Use market benchmark
+3. Market model: Regression-based
+
+Code Framework:
+```python
+# Method 1: Mean-Adjusted Returns
+historical_mean = df['NIFTY50_Daily_Return'].mean()
+df['NIFTY50_Abnormal_Return'] = df['NIFTY50_Daily_Return'] - historical_mean
+
+# Method 2: Market-Adjusted (using SENSEX as market)
+df['NIFTY50_Market_Adjusted'] = (df['NIFTY50_Daily_Return'] - 
+                                  df['SENSEX_Daily_Return'])
+
+# Analyze abnormal returns by policy type
+print("\nAbnormal Returns by Policy Outcome:")
+for outcome in df['Repo_Change_bps'].unique():
+    mask = df['Repo_Change_bps'] == outcome
+    avg_ar = df.loc[mask, 'NIFTY50_Abnormal_Return'].mean()
+    print(f"  {outcome:+.0f} bps: {avg_ar:.4f}% abnormal return")
+```
+
+STEP 2.2: CUMULATIVE ABNORMAL RETURNS (CAR)
+--------------------------------------------
+
+CAR = Sum of abnormal returns over event window
+
+Event windows:
+- Day 0: Policy announcement day
+- Day +1 to +5: Post-announcement adjustment
+- Day -1 to +1: Short window around announcement
+
+Code Framework:
+```python
+# Calculate 5-day CAR using forward returns
+df['CAR_5D'] = (df['NIFTY50_Return_1D'] + 
+                df['NIFTY50_Return_5D'] - 
+                historical_mean * 5)
+
+# Average CAR by policy type
+print("\n5-Day CAR by Policy Type:")
+for stance in df['Policy_Stance'].unique():
+    mask = df['Policy_Stance'] == stance
+    avg_car = df.loc[mask, 'CAR_5D'].mean()
+    print(f"  {stance}: {avg_car:.4f}%")
+```
+
+STEP 2.3: STATISTICAL SIGNIFICANCE TESTING
+-------------------------------------------
+
+Test if abnormal returns are statistically different from zero
+
+Code Framework:
+```python
+from scipy import stats
+
+# T-test for abnormal returns
+ar = df['NIFTY50_Abnormal_Return'].dropna()
+t_stat, p_value = stats.ttest_1samp(ar, 0)
+
+print(f"\nT-test for Abnormal Returns:")
+print(f"  T-statistic: {t_stat:.3f}")
+print(f"  P-value: {p_value:.4f}")
+print(f"  Significant: {'Yes' if p_value < 0.05 else 'No'}")
+
+# Test by policy type
+for outcome in ['Rate Cut', 'Rate Hike', 'Hold']:
+    mask = df['Expected_Rate_Change'].str.contains(outcome, na=False)
+    ar_subset = df.loc[mask, 'NIFTY50_Abnormal_Return'].dropna()
+    if len(ar_subset) > 3:
+        t_stat, p_value = stats.ttest_1samp(ar_subset, 0)
+        print(f"\n{outcome}:")
+        print(f"  Mean AR: {ar_subset.mean():.4f}%")
+        print(f"  P-value: {p_value:.4f}")
+```
+
+================================================================================
+PHASE 3: REGRESSION ANALYSIS
+================================================================================
+
+OBJECTIVE: Quantify relationships and control for multiple factors
+
+STEP 3.1: SIMPLE LINEAR REGRESSION
+-----------------------------------
+
+Model: Return = β₀ + β₁ * Repo_Change + ε
+
+Code Framework:
+```python
+from sklearn.linear_model import LinearRegression
+from scipy import stats as sp_stats
+
+# Prepare data
+X = df[['Repo_Change_bps']].dropna()
+y = df.loc[X.index, 'NIFTY50_Daily_Return']
+
+# Fit model
+model = LinearRegression()
+model.fit(X, y)
+
+# Results
+coef = model.coef_[0]
+intercept = model.intercept_
+
+print(f"\nSimple Regression: NIFTY50_Return ~ Repo_Change")
+print(f"  Coefficient: {coef:.6f}")
+print(f"  Interpretation: 1 bps rate change → {coef:.6f}% market return")
+print(f"  Intercept: {intercept:.6f}%")
+
+# R-squared
+from sklearn.metrics import r2_score
+r2 = r2_score(y, model.predict(X))
+print(f"  R²: {r2:.4f} ({r2*100:.1f}% variance explained)")
+```
+
+STEP 3.2: MULTIPLE REGRESSION
+------------------------------
+
+Model: Return = β₀ + β₁*Repo + β₂*Inflation + β₃*GDP + ... + ε
+
+Code Framework:
+```python
+import statsmodels.api as sm
+
+# Select independent variables
+X_vars = ['Repo_Change_bps', 'Inflation', 'GDP_Growth', 
+          'Policy_Stance_Encoded', 'Surprise_Encoded']
+
+# Prepare data
+X = df[X_vars].copy()
+# Encode categorical
+from sklearn.preprocessing import LabelEncoder
+le = LabelEncoder()
+X['Policy_Stance_Encoded'] = le.fit_transform(df['Policy_Stance'])
+X['Surprise_Encoded'] = (df['Surprise_Rate_Change'] == 'Yes').astype(int)
+
+y = df['NIFTY50_Daily_Return']
+
+# Remove missing values
+mask = X.notna().all(axis=1) & y.notna()
+X_clean = X[mask]
+y_clean = y[mask]
+
+# Add constant for intercept
+X_clean = sm.add_constant(X_clean)
+
+# Fit OLS model
+ols_model = sm.OLS(y_clean, X_clean).fit()
+
+# Print results
+print("\nMultiple Regression Results:")
+print(ols_model.summary())
+
+# Extract key metrics
+print("\n\nKey Findings:")
+for var in X_vars:
+    coef = ols_model.params[var]
+    pval = ols_model.pvalues[var]
+    sig = "***" if pval < 0.001 else "**" if pval < 0.01 else "*" if pval < 0.05 else ""
+    print(f"  {var:25}: {coef:+.6f} (p={pval:.4f}) {sig}")
+```
+
+STEP 3.3: SECTOR-SPECIFIC REGRESSION
+-------------------------------------
+
+Compare impact across different sectors
+
+Code Framework:
+```python
+# Run regression for each index
+indices = ['NIFTY50', 'NIFTY_BANK', 'NIFTY_FIN_SERVICE', 
+           'NIFTY_METAL', 'NIFTY_REALTY']
+
+results_summary = []
+
+for index in indices:
+    y = df[f'{index}_Daily_Return']
+    mask = X.notna().all(axis=1) & y.notna()
+    
+    model = sm.OLS(y[mask], sm.add_constant(X[mask])).fit()
+    
+    results_summary.append({
+        'Index': index,
+        'Repo_Coef': model.params['Repo_Change_bps'],
+        'Repo_Pval': model.pvalues['Repo_Change_bps'],
+        'R_squared': model.rsquared
+    })
+
+results_df = pd.DataFrame(results_summary)
+print("\n\nSector Sensitivity to Repo Rate Changes:")
+print(results_df.to_string(index=False))
+
+# Visualization
+results_df.plot(x='Index', y='Repo_Coef', kind='bar', 
+                title='Repo Rate Sensitivity by Sector')
+plt.ylabel('Coefficient (Impact of 1 bps change)')
+plt.tight_layout()
+plt.savefig('sector_sensitivity.png')
+```
+
+================================================================================
+PHASE 4: CAUSAL INFERENCE ANALYSIS
+================================================================================
+
+OBJECTIVE: Establish causation, not just correlation
+
+STEP 4.1: DIFFERENCE-IN-DIFFERENCES (DiD)
+------------------------------------------
+
+Compare policy dates vs non-policy periods
+
+Concept:
+- Treatment group: Policy announcement days
+- Control group: Normal trading days
+- Measure difference in differences
+
+Code Framework:
+```python
+# Create treatment indicator
+df['Is_Policy_Day'] = 1  # All rows are policy days in this dataset
+
+# Load full market data for control group
+# (Would need daily market data for all days, not just policy days)
+# For demonstration with available data:
+
+# Compare surprise vs non-surprise (as treatment)
+df['Treatment'] = (df['Surprise_Rate_Change'] == 'Yes').astype(int)
+
+# Pre-post comparison
+df['Post_COVID'] = (df['Policy_Date'] >= '2020-03-01').astype(int)
+
+# DiD regression: Return ~ Treatment + Post + Treatment*Post
+X_did = sm.add_constant(df[['Treatment', 'Post_COVID']])
+X_did['Treatment_x_Post'] = df['Treatment'] * df['Post_COVID']
+
+y = df['NIFTY50_Daily_Return']
+mask = X_did.notna().all(axis=1) & y.notna()
+
+did_model = sm.OLS(y[mask], X_did[mask]).fit()
+print("\nDifference-in-Differences Results:")
+print(did_model.summary())
+```
+
+STEP 4.2: INSTRUMENTAL VARIABLES (IV)
+--------------------------------------
+
+Address endogeneity concerns
+
+Instrument: Use external factors that affect policy but not markets directly
+Example: Global central bank actions, external shocks
+
+Code Framework:
+```python
+from linearmodels.iv import IV2SLS
+
+# Example: Use global policy rates as instrument
+# (Would need external data)
+
+# Simplified IV regression
+# Stage 1: Repo_Change ~ Global_Rate_Change
+# Stage 2: Market_Return ~ Predicted_Repo_Change
+
+# Placeholder for concept
+print("\nIV Regression (requires external instrument data)")
+print("Purpose: Control for endogeneity in policy decisions")
+```
+
+================================================================================
+PHASE 5: MACHINE LEARNING INTERPRETATION
+================================================================================
+
+OBJECTIVE: Identify non-linear relationships and interactions
+
+STEP 5.1: FEATURE IMPORTANCE ANALYSIS
+--------------------------------------
+
+Use tree-based models to rank variable importance
+
+Code Framework:
+```python
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+
+# Prepare features
+features = ['Repo_Rate', 'Repo_Change_bps', 'Inflation', 'GDP_Growth',
+            'Policy_Stance_Encoded', 'Surprise_Encoded',
+            'Quarter', 'Month']
+
+X = df[features].copy()
+# Encode
+le = LabelEncoder()
+X['Policy_Stance_Encoded'] = le.fit_transform(df['Policy_Stance'])
+X['Surprise_Encoded'] = (df['Surprise_Rate_Change'] == 'Yes').astype(int)
+
+y = df['NIFTY50_Daily_Return']
+
+# Remove missing
+mask = X.notna().all(axis=1) & y.notna()
+X_clean = X[mask]
+y_clean = y[mask]
+
+# Train Random Forest
+rf = RandomForestRegressor(n_estimators=100, random_state=42)
+rf.fit(X_clean, y_clean)
+
+# Feature importance
+importance_df = pd.DataFrame({
+    'Feature': features,
+    'Importance': rf.feature_importances_
+}).sort_values('Importance', ascending=False)
+
+print("\nFeature Importance Ranking:")
+print(importance_df.to_string(index=False))
+
+# Plot
+importance_df.plot(x='Feature', y='Importance', kind='barh', 
+                   title='Feature Importance for Market Returns')
+plt.tight_layout()
+plt.savefig('feature_importance.png')
+```
+
+STEP 5.2: PARTIAL DEPENDENCE PLOTS (PDP)
+-----------------------------------------
+
+Visualize marginal effect of each variable
+
+Code Framework:
+```python
+from sklearn.inspection import PartialDependenceDisplay
+
+# Create PDP for key variables
+features_to_plot = ['Repo_Change_bps', 'Inflation', 'GDP_Growth']
+
+fig, ax = plt.subplots(1, 3, figsize=(15, 4))
+PartialDependenceDisplay.from_estimator(
+    rf, X_clean, features_to_plot, ax=ax
+)
+plt.suptitle('Partial Dependence: How Each Variable Affects Returns')
+plt.tight_layout()
+plt.savefig('partial_dependence.png')
+```
+
+STEP 5.3: SHAP VALUES (Explainable AI)
+---------------------------------------
+
+Advanced: Explain individual predictions
+
+Code Framework:
+```python
+import shap
+
+# Create SHAP explainer
+explainer = shap.TreeExplainer(rf)
+shap_values = explainer.shap_values(X_clean)
+
+# Summary plot
+shap.summary_plot(shap_values, X_clean, plot_type="bar")
+plt.title('SHAP Feature Importance')
+plt.tight_layout()
+plt.savefig('shap_importance.png')
+
+# Dependence plot for Repo Rate
+shap.dependence_plot('Repo_Change_bps', shap_values, X_clean)
+plt.title('SHAP Dependence: Repo Rate Change')
+plt.savefig('shap_repo_dependence.png')
+```
+
+================================================================================
+PHASE 6: POLICY TYPE ANALYSIS
+================================================================================
+
+OBJECTIVE: Compare different policy actions
+
+STEP 6.1: CATEGORIZE POLICY ACTIONS
+------------------------------------
+
+Groups:
+- Rate Cut (Repo_Change_bps < 0)
+- Rate Hike (Repo_Change_bps > 0)
+- Hold (Repo_Change_bps = 0)
+
+Code Framework:
+```python
+# Categorize
+df['Policy_Action'] = 'Hold'
+df.loc[df['Repo_Change_bps'] < 0, 'Policy_Action'] = 'Rate Cut'
+df.loc[df['Repo_Change_bps'] > 0, 'Policy_Action'] = 'Rate Hike'
+
+# Summary statistics by action
+print("\nMarket Response by Policy Action:")
+for action in ['Rate Cut', 'Hold', 'Rate Hike']:
+    subset = df[df['Policy_Action'] == action]
+    
+    print(f"\n{action}:")
+    print(f"  Count: {len(subset)}")
+    print(f"  Avg NIFTY50 Return: {subset['NIFTY50_Daily_Return'].mean():.4f}%")
+    print(f"  Avg NIFTY_BANK Return: {subset['NIFTY_BANK_Daily_Return'].mean():.4f}%")
+    print(f"  Avg Volatility: {subset['NIFTY50_Volatility_Proxy'].mean():.4f}%")
+```
+
+STEP 6.2: STATISTICAL COMPARISON
+---------------------------------
+
+Test if differences are significant
+
+Code Framework:
+```python
+from scipy.stats import f_oneway, ttest_ind
+
+# ANOVA: Test if means differ across groups
+groups = [
+    df[df['Policy_Action'] == 'Rate Cut']['NIFTY50_Daily_Return'].dropna(),
+    df[df['Policy_Action'] == 'Hold']['NIFTY50_Daily_Return'].dropna(),
+    df[df['Policy_Action'] == 'Rate Hike']['NIFTY50_Daily_Return'].dropna()
+]
+
+f_stat, p_value = f_oneway(*groups)
+print(f"\nANOVA Test:")
+print(f"  F-statistic: {f_stat:.3f}")
+print(f"  P-value: {p_value:.4f}")
+print(f"  Significant difference: {'Yes' if p_value < 0.05 else 'No'}")
+
+# Pairwise t-tests
+print("\nPairwise Comparisons:")
+from itertools import combinations
+actions = ['Rate Cut', 'Hold', 'Rate Hike']
+for action1, action2 in combinations(actions, 2):
+    g1 = df[df['Policy_Action'] == action1]['NIFTY50_Daily_Return'].dropna()
+    g2 = df[df['Policy_Action'] == action2]['NIFTY50_Daily_Return'].dropna()
+    t_stat, p_val = ttest_ind(g1, g2)
+    print(f"  {action1} vs {action2}: p={p_val:.4f}")
+```
+
+================================================================================
+PHASE 7: SECTOR COMPARISON
+================================================================================
+
+OBJECTIVE: Identify which sectors are most sensitive
+
+STEP 7.1: SENSITIVITY INDEX
+----------------------------
+
+Measure: Beta coefficient for each sector
+
+Code Framework:
+```python
+# Calculate beta for each sector
+sectors = {
+    'Broad Market': 'NIFTY50',
+    'Banking': 'NIFTY_BANK',
+    'Financial': 'NIFTY_FIN_SERVICE',
+    'Metals': 'NIFTY_METAL',
+    'Realty': 'NIFTY_REALTY',
+    'PSU Banks': 'NIFTY_PSU_BANK'
+}
+
+sensitivity_results = []
+
+for sector_name, index_name in sectors.items():
+    # Regression: Index_Return ~ Repo_Change
+    X = df[['Repo_Change_bps']].dropna()
+    y = df.loc[X.index, f'{index_name}_Daily_Return']
+    
+    if len(y.dropna()) > 10:
+        mask = y.notna()
+        X_clean = X[mask]
+        y_clean = y[mask]
+        
+        model = LinearRegression()
+        model.fit(X_clean, y_clean)
+        
+        beta = model.coef_[0]
+        r2 = r2_score(y_clean, model.predict(X_clean))
+        
+        sensitivity_results.append({
+            'Sector': sector_name,
+            'Beta': beta,
+            'R_squared': r2,
+            'Interpretation': f"1 bps → {beta:.6f}% return"
+        })
+
+# Display results
+sensitivity_df = pd.DataFrame(sensitivity_results)
+sensitivity_df = sensitivity_df.sort_values('Beta', key=abs, ascending=False)
+
+print("\nSector Sensitivity to Repo Rate Changes:")
+print(sensitivity_df.to_string(index=False))
+
+# Visualize
+sensitivity_df.plot(x='Sector', y='Beta', kind='barh',
+                    title='Sector Sensitivity to Monetary Policy')
+plt.xlabel('Beta Coefficient (Sensitivity)')
+plt.tight_layout()
+plt.savefig('sector_sensitivity_comparison.png')
+```
+
+STEP 7.2: HEATMAP OF CORRELATIONS
+----------------------------------
+
+Visual comparison across sectors and policy variables
+
+Code Framework:
+```python
+# Create correlation matrix
+policy_cols = ['Repo_Change_bps', 'CRR_Change_bps', 'Inflation', 'GDP_Growth']
+return_cols = [f'{idx}_Daily_Return' for idx in 
+               ['NIFTY50', 'NIFTY_BANK', 'NIFTY_FIN_SERVICE', 
+                'NIFTY_METAL', 'NIFTY_REALTY']]
+
+corr_matrix = df[policy_cols + return_cols].corr()
+sector_policy_corr = corr_matrix.loc[return_cols, policy_cols]
+
+# Plot heatmap
+plt.figure(figsize=(10, 6))
+sns.heatmap(sector_policy_corr, annot=True, cmap='RdYlGn', center=0,
+            fmt='.3f', linewidths=0.5)
+plt.title('Sector Returns Correlation with Policy Variables')
+plt.tight_layout()
+plt.savefig('sector_policy_heatmap.png')
+```
+
+================================================================================
+PHASE 8: VISUALIZATION & REPORTING
+================================================================================
+
+OBJECTIVE: Communicate findings effectively
+
+KEY VISUALIZATIONS TO CREATE:
+
+1. Time Series Plot
+   - Repo Rate trend over time
+   - Market returns overlay
+   - Policy regime shading
+
+2. Scatter Plots
+   - Repo Change vs NIFTY50 Return
+   - With regression line and confidence interval
+
+3. Box Plots
+   - Returns distribution by Policy Action
+   - Returns distribution by Surprise/Non-surprise
+
+4. Bar Charts
+   - Average returns by policy type
+   - Feature importance ranking
+   - Sector sensitivity comparison
+
+5. Heatmaps
+   - Correlation matrix
+   - Sector-policy relationships
+
+6. Dashboard Layout
+   - Summary statistics
+   - Key findings
+   - Interactive elements (if web-based)
+
+Code Framework:
+```python
+# Create comprehensive visualization dashboard
+fig = plt.figure(figsize=(20, 12))
+gs = fig.add_gridspec(3, 3, hspace=0.3, wspace=0.3)
+
+# Plot 1: Time series
+ax1 = fig.add_subplot(gs[0, :])
+ax1_twin = ax1.twinx()
+ax1.plot(df['Policy_Date'], df['Repo_Rate'], 'b-', label='Repo Rate')
+ax1_twin.plot(df['Policy_Date'], df['NIFTY50_Daily_Return'], 
+              'r-', alpha=0.5, label='NIFTY50 Return')
+ax1.set_title('RBI Repo Rate and NIFTY50 Returns Over Time', fontsize=14)
+ax1.legend(loc='upper left')
+ax1_twin.legend(loc='upper right')
+
+# Plot 2: Scatter - Repo Change vs Return
+ax2 = fig.add_subplot(gs[1, 0])
+ax2.scatter(df['Repo_Change_bps'], df['NIFTY50_Daily_Return'], alpha=0.6)
+z = np.polyfit(df['Repo_Change_bps'].dropna(), 
+               df.loc[df['Repo_Change_bps'].notna(), 'NIFTY50_Daily_Return'], 1)
+p = np.poly1d(z)
+ax2.plot(df['Repo_Change_bps'], p(df['Repo_Change_bps']), "r--", alpha=0.8)
+ax2.set_xlabel('Repo Rate Change (bps)')
+ax2.set_ylabel('NIFTY50 Return (%)')
+ax2.set_title('Policy Change Impact')
+
+# Plot 3: Box plot - Returns by Action
+ax3 = fig.add_subplot(gs[1, 1])
+df.boxplot(column='NIFTY50_Daily_Return', by='Policy_Action', ax=ax3)
+ax3.set_title('Returns Distribution by Policy Action')
+ax3.set_xlabel('Policy Action')
+plt.suptitle('')
+
+# Plot 4: Bar chart - Sector sensitivity
+ax4 = fig.add_subplot(gs[1, 2])
+sensitivity_df.plot(x='Sector', y='Beta', kind='barh', ax=ax4, legend=False)
+ax4.set_title('Sector Sensitivity')
+
+# Plot 5: Heatmap
+ax5 = fig.add_subplot(gs[2, :])
+sns.heatmap(sector_policy_corr, annot=True, cmap='RdYlGn', 
+            center=0, ax=ax5, fmt='.3f')
+ax5.set_title('Correlation Heatmap: Sectors vs Policy Variables')
+
+plt.savefig('comprehensive_analysis_dashboard.png', dpi=300, bbox_inches='tight')
+plt.show()
+```
+
+================================================================================
+PHASE 9: FINAL REPORT GENERATION
+================================================================================
+
+REPORT STRUCTURE:
+
+1. EXECUTIVE SUMMARY
+   - Key findings in 3-5 bullet points
+   - Main policy variables that matter
+   - Overall market sensitivity
+
+2. METHODOLOGY
+   - Data description
+   - Analysis techniques used
+   - Assumptions and limitations
+
+3. RESULTS
+   - Correlation analysis results
+   - Regression coefficients with interpretation
+   - Event study findings
+   - Sector comparison
+
+4. VISUALIZATIONS
+   - Include all key charts
+   - Each with clear caption
+
+5. CONCLUSIONS
+   - Answer original research questions
+   - Policy implications
+   - Investment insights
+
+6. RECOMMENDATIONS
+   - For policymakers
+   - For investors
+   - Future research directions
+
+SAMPLE REPORT FRAMEWORK:
+```python
+# Generate automated report
+report = f"""
+IMPACT ANALYSIS: RBI MONETARY POLICY ON INDIAN STOCK MARKETS
+=============================================================
+
+EXECUTIVE SUMMARY
+-----------------
+Based on analysis of {len(df)} policy announcements from 
+{df['Policy_Date'].min().date()} to {df['Policy_Date'].max().date()}:
+
+Key Findings:
+1. Repo rate changes have {correlation_matrix.loc['Repo_Change_bps', 'NIFTY50_Daily_Return']:.3f} 
+   correlation with NIFTY50 returns
+2. Banking sector shows highest sensitivity (beta = {banking_beta:.6f})
+3. Surprise announcements generate {surprise_effect:.2f}% higher volatility
+4. Rate cuts lead to average {rate_cut_return:.3f}% positive return
+
+DETAILED ANALYSIS
+-----------------
+[Include detailed findings from each phase]
+
+METHODOLOGY
+-----------
+1. Exploratory Data Analysis
+2. Event Study Methodology
+3. Multiple Regression Analysis
+4. Machine Learning Interpretation
+5. Sector Comparison
+
+...
+"""
+
+# Save report
+with open('RBI_Policy_Impact_Report.txt', 'w') as f:
+    f.write(report)
+```
+
+================================================================================
+COMPLETE EXECUTION CHECKLIST
+================================================================================
+
+□ Phase 1: EDA
+  □ Descriptive statistics
+  □ Correlation analysis
+  □ Time series plots
+
+□ Phase 2: Event Study
+  □ Calculate abnormal returns
+  □ Cumulative abnormal returns
+  □ Statistical significance tests
+
+□ Phase 3: Regression
+  □ Simple regression
+  □ Multiple regression
+  □ Sector-specific regressions
+
+□ Phase 4: Causal Inference
+  □ Difference-in-differences
+  □ Control for confounders
+
+□ Phase 5: ML Interpretation
+  □ Feature importance
+  □ Partial dependence plots
+  □ SHAP values
+
+□ Phase 6: Policy Type Analysis
+  □ Group by action type
+  □ Statistical comparison
+  □ Effect size estimation
+
+□ Phase 7: Sector Comparison
+  □ Calculate sector betas
+  □ Correlation heatmaps
+  □ Sensitivity ranking
+
+□ Phase 8: Visualization
+  □ Create all key charts
+  □ Build dashboard
+  □ Export high-res images
+
+□ Phase 9: Reporting
+  □ Write executive summary
+  □ Document methodology
+  □ Present results
+  □ Draw conclusions
+
+================================================================================
+TOOLS & LIBRARIES REQUIRED
+================================================================================
+
+Python Libraries:
+- pandas: Data manipulation
+- numpy: Numerical operations
+- matplotlib, seaborn: Visualization
+- scipy: Statistical tests
+- sklearn: Machine learning
+- statsmodels: Advanced regression
+- shap: Model interpretation
+- linearmodels: IV regression
+
+R Libraries (Alternative):
+- dplyr, tidyr: Data manipulation
+- ggplot2: Visualization
+- lmtest, sandwich: Regression diagnostics
+- eventStudies: Event study analysis
+
+================================================================================
+EXPECTED INSIGHTS
+================================================================================
+
+From this analysis, you should be able to answer:
+
+1. Which policy variable matters most?
+   → Likely: Repo rate changes
+
+2. How strong is the relationship?
+   → Quantified by beta coefficients and R²
+
+3. Which sectors are most affected?
+   → Banking and financial services typically most sensitive
+
+4. Do surprises matter?
+   → Compare surprise vs non-surprise effects
+
+5. What's the magnitude of impact?
+   → X bps rate cut → Y% market return
+
+6. Are effects symmetric?
+   → Do rate cuts and hikes have equal but opposite effects?
+
+7. How long do effects last?
+   → Use forward returns (1D, 5D, 10D)
+
+================================================================================
+END OF TECHNICAL ARCHITECTURE
+================================================================================
